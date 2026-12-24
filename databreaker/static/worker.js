@@ -1,6 +1,11 @@
 const PYODIDE_VERSION='314.0.7';
 const PYODIDE_CDN_BASE=`https://cdn.jsdelivr.net/pyodide/v${PYODIDE_VERSION}/full/`;
 const PYODIDE_BASE=PYODIDE_CDN_BASE;
+// Exact parser builds. The production build serves these from this site after checking their SHA-256.
+const PARSER_WHEELS={
+  pypdf:'https://files.pythonhosted.org/packages/22/9e/d1dfa9f3fe72390050fff365c34137aab93f9d46771046fdd33ba0281ada/pypdf-7.4.2-py3-none-any.whl',
+  mutagen:'https://files.pythonhosted.org/packages/47/d8/a29e4e3991765e7ce4ed1f7e4074fe1ba9da03e0048639734de60f9cadb9/mutagen-1.48.1-py3-none-any.whl'
+};
 const MODULES=[
   '__init__.py','detector.py','engine.py','explanations.py','external.py','fingerprint.py','models.py','report.py','security.py','tiff.py','xmp.py',
   'handlers/__init__.py','handlers/archive.py','handlers/audio.py','handlers/base.py','handlers/generic.py','handlers/iso_bmff.py','handlers/jpeg.py','handlers/ooxml.py','handlers/pdf.py','handlers/png.py','handlers/svg.py','handlers/webp.py'
@@ -9,7 +14,6 @@ const MODULES=[
 let pyodide=null;
 let exiftoolRuntimePromise=null;
 const optionalPackages={pypdf:false,mutagen:false};
-let micropipReady=false;
 
 const FS_FIELDS=new Set([
   'SourceFile','FileName','Directory','FileSize','FileModifyDate','FileAccessDate',
@@ -59,11 +63,9 @@ function optionalPackageFor(name){
 async function ensureOptionalPackage(name){
   const pkg=optionalPackageFor(name);
   if(!pkg||optionalPackages[pkg])return;
-  if(!micropipReady){await pyodide.loadPackage('micropip');micropipReady=true}
-  const spec=pkg==='pypdf'?'pypdf>=5,<7':'mutagen>=1.47,<2';
-  pyodide.globals.set('db_optional_spec',spec);
-  try{await pyodide.runPythonAsync("import micropip; await micropip.install(db_optional_spec)")}
-  finally{pyodide.globals.delete('db_optional_spec')}
+  const response=await fetch(PARSER_WHEELS[pkg]);
+  if(!response.ok)throw new Error(`Could not load the ${pkg} parser`);
+  pyodide.unpackArchive(await response.arrayBuffer(),'wheel');
   optionalPackages[pkg]=true;
 }
 

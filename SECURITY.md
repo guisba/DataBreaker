@@ -21,6 +21,6 @@ If a private security-reporting channel is enabled for the repository, prefer it
 
 ## Security boundaries
 
-DataBreaker does not execute macros, scripts, attachments, or media content. Archive rewriting rejects traversal paths. File sizes, archive entry counts, decompressed totals, metadata values, TIFF offsets and parser recursion are bounded. Browser-only mode runs the Python engine in a WebAssembly sandbox in the user's browser. Optional ExifTool integration is local and read-only.
+DataBreaker does not execute macros, scripts, attachments, or media content. Archive rewriting rejects traversal paths. File sizes, archive entry counts, decompressed totals, metadata values, TIFF offsets and parser recursion are bounded. Browser-only mode runs the Python engine in a WebAssembly sandbox in the user's browser. Optional ExifTool integration is local and read-only. The local edition refuses requests from other websites and from unknown host names, and keeps only the most recent files.
 
 No parser can guarantee safety for every malformed input. Run the local edition as an ordinary user, not as administrator/root, and keep Python/dependencies updated.

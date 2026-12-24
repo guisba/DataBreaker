@@ -1,6 +1,6 @@
 from pathlib import Path
 
-from scripts.build_web import build
+from scripts.build_web import PARSER_WHEELS, build
 
 
 def test_static_web_build_is_browser_only(tmp_path: Path):
@@ -35,7 +35,7 @@ def test_vercel_config_serves_static_browser_build_only():
     assert "build_web.py" in config["buildCommand"]
     assert "--vendor-pyodide" in config["buildCommand"]
     assert "--vendor-exiftool" in config["buildCommand"]
-    assert config["installCommand"].startswith("npm install")
+    assert config["installCommand"].startswith("npm ci")
     assert "functions" not in config
 
 
@@ -46,8 +46,24 @@ def test_browser_worker_uses_versioned_pyodide_and_pinned_parsers():
     assert "PYODIDE_CDN_BASE" in worker
     assert "packageBaseUrl:PYODIDE_CDN_BASE" in worker
     assert "/dev/" not in worker
-    assert "pypdf>=5,<7" in worker
-    assert "mutagen>=1.47,<2" in worker
+    assert "micropip" not in worker
+    for url in PARSER_WHEELS:
+        assert worker.count(url) == 1
+
+
+def test_csp_allows_only_this_site_and_the_mode_flag(tmp_path: Path):
+    import base64, hashlib, json, re
+    root = Path(__file__).parents[1]
+    config = json.loads((root / "vercel.json").read_text(encoding="utf-8"))
+    headers = {h["key"]: h["value"] for h in config["headers"][0]["headers"]}
+    csp = headers["Content-Security-Policy"]
+    html = (build(tmp_path / "site") / "index.html").read_text(encoding="utf-8")
+    inline = re.findall(r"<script>(.*?)</script>", html, re.S)
+    assert len(inline) == 1
+    digest = base64.b64encode(hashlib.sha256(inline[0].encode()).digest()).decode()
+    assert f"'sha256-{digest}'" in csp
+    assert "connect-src 'self';" in csp and "frame-ancestors 'none'" in csp
+    assert "unsafe-inline" not in csp and "http" not in csp
 
 
 def test_public_bundle_targets_vercel_not_appdeploy():

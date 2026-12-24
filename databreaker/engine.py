@@ -64,7 +64,9 @@ def clean_file(source: Path, output_dir: Path, mode: CleanMode, profile: Normali
     before=scan_file(source,display_name); h=_handler(before.identity.format)
     if not before.capabilities.get("clean",False): raise ValueError(f"Cleaning is not supported for {before.identity.format}")
     name=safe_filename(display_name or source.name); out=output_dir/f"{Path(name).stem}.databreaker{Path(name).suffix}"
-    warnings=h.clean(source,out,mode,profile,options)
+    try: warnings=h.clean(source,out,mode,profile,options)
+    except Exception:
+        out.unlink(missing_ok=True); raise
     ok,msg=h.validate(out)
     if not ok:
         out.unlink(missing_ok=True); raise ValueError(f"Sanitized output failed validation: {msg}")
@@ -76,6 +78,7 @@ def clean_file(source: Path, output_dir: Path, mode: CleanMode, profile: Normali
     remaining_keys={(f.raw_name,str(f.value)) for f in after.findings}
     not_removed=[f for f in targeted if (f.raw_name,str(f.value)) in remaining_keys]
     if not_removed:warnings.append(f"{len(not_removed)} targeted metadata finding(s) remain after verification.")
-    validation_ok=ok and not any(f.privacy_impact.value=="critical" for f in after.findings if f.removable)
+    # "Verified" must mean the identifying data is gone, not only that the file still opens.
+    validation_ok=ok and not any(f.privacy_impact.value=="critical" for f in after.findings if f.removable) and not (mode!=CleanMode.SAFE and any(f.privacy_impact.value in {"critical","high"} for f in not_removed))
     synthetic_fields=diff.normalized if profile in (NormalizationProfile.GENERIC,NormalizationProfile.CUSTOM,NormalizationProfile.MINIMAL) else []
     return CleanResult(before,after,diff,str(out),mode,profile,validation_ok,synthetic_fields,warnings+diff.warnings)

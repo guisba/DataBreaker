@@ -30,7 +30,7 @@ class PDFHandler(FormatHandler):
     def clean(self,source,destination,mode,profile,options=None):
         from pypdf import PdfReader, PdfWriter
         reader=PdfReader(source,strict=False); writer=PdfWriter(); writer.clone_document_from_reader(reader)
-        writer.add_metadata({})
+        writer.metadata=None
         root=writer._root_object
         if "/Metadata" in root: del root["/Metadata"]
         with open(destination,"wb") as fh: writer.write(fh)

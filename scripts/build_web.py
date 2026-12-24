@@ -29,6 +29,30 @@ PYODIDE_RUNTIME_FILES = {
 }
 
 
+PARSER_WHEELS = {
+    "https://files.pythonhosted.org/packages/22/9e/d1dfa9f3fe72390050fff365c34137aab93f9d46771046fdd33ba0281ada/pypdf-7.4.2-py3-none-any.whl":
+        "50c057d2928b337757944aff50d9da4f72666381f9f94f3684f490f1380bd3f7",
+    "https://files.pythonhosted.org/packages/47/d8/a29e4e3991765e7ce4ed1f7e4074fe1ba9da03e0048639734de60f9cadb9/mutagen-1.48.1-py3-none-any.whl":
+        "4f077fe87d3fc7fba259aa63d8c026b18382ca6a42ef37c61e16f1b1b5b82fe7",
+}
+
+
+def _vendor_parser_wheels(worker: str, destination: Path) -> str:
+    destination.mkdir(parents=True, exist_ok=True)
+    for url, expected in PARSER_WHEELS.items():
+        filename = url.rsplit("/", 1)[1]
+        request = urllib.request.Request(url, headers={"User-Agent": "DataBreaker-web-build/0.2"})
+        with urllib.request.urlopen(request, timeout=60) as response:
+            data = response.read()
+        if hashlib.sha256(data).hexdigest() != expected:
+            raise RuntimeError(f"Checksum mismatch for {filename}")
+        (destination / filename).write_bytes(data)
+        if worker.count(url) != 1:
+            raise RuntimeError(f"worker.js does not load the pinned {filename}")
+        worker = worker.replace(url, f"./wheels/{filename}")
+    return worker
+
+
 def _download_pyodide_core(destination: Path) -> None:
     destination.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory() as tmp:
@@ -90,6 +114,7 @@ def build(output: Path, *, vendor_pyodide: bool = False, vendor_exiftool: bool =
             "const PYODIDE_BASE='./pyodide/';",
         )
         _download_pyodide_core(output / "pyodide")
+        worker = _vendor_parser_wheels(worker, output / "wheels")
     (output / "worker.js").write_text(worker, encoding="utf-8")
 
     shutil.copytree(STATIC / "i18n", output / "i18n")

@@ -1,7 +1,8 @@
 from __future__ import annotations
 import atexit, json, os, shutil, tempfile, uuid, webbrowser
 from pathlib import Path
-from fastapi import FastAPI, File, Form, HTTPException, UploadFile
+from urllib.parse import urlsplit
+from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from .engine import clean_file, scan_file
@@ -16,9 +17,28 @@ WORK=Path(_TEMP_ROOT.name)
 HOSTED_MAX_FILE_BYTES=4*1024*1024
 atexit.register(_TEMP_ROOT.cleanup)
 SESSIONS:dict[str,dict]={}
+MAX_SESSIONS=3*LIMITS.max_files
+LOCAL_HOSTS={"127.0.0.1","localhost","::1"}
 STATELESS=bool(os.environ.get("VERCEL") or os.environ.get("DATABREAKER_STATELESS"))
 app=FastAPI(title="DataBreaker",docs_url=None,redoc_url=None)
 app.mount("/static",StaticFiles(directory=STATIC),name="static")
+
+@app.middleware("http")
+async def reject_other_sites(request:Request,call_next):
+    """Any page open in the browser can reach a loopback port, so only this app's own pages may use it."""
+    host=request.headers.get("host","")
+    if not STATELESS and urlsplit(f"//{host}").hostname not in LOCAL_HOSTS:
+        return PlainTextResponse("Unknown host",status_code=403)
+    origin=request.headers.get("origin")
+    if origin is not None and request.method not in {"GET","HEAD"} and urlsplit(origin).netloc!=host:
+        return PlainTextResponse("Cross-site request refused",status_code=403)
+    return await call_next(request)
+
+def _remember(token:str,session:dict)->None:
+    SESSIONS[token]=session
+    while len(SESSIONS)>MAX_SESSIONS:
+        oldest=SESSIONS.pop(next(iter(SESSIONS)))
+        shutil.rmtree(oldest["source"].parent,ignore_errors=True)
 
 @app.get("/")
 def index():return FileResponse(STATIC/"index.html")
@@ -31,7 +51,7 @@ async def _store(upload:UploadFile)->tuple[str,Path]:
         while chunk:=await upload.read(1024*1024):
             total+=len(chunk)
             if total>max_bytes:
-                fh.close(); path.unlink(missing_ok=True); raise HTTPException(413,"File exceeds local safety limit")
+                fh.close(); shutil.rmtree(directory,ignore_errors=True); raise HTTPException(413,"File exceeds local safety limit")
             fh.write(chunk)
     return token,path
 
@@ -48,7 +68,7 @@ async def scan(files:list[UploadFile]=File(...)):
                 payload={"token":token,**result.to_dict()}
                 shutil.rmtree(path.parent,ignore_errors=True)
             else:
-                SESSIONS[token]={"source":path,"name":upload.filename,"scan":result}
+                _remember(token,{"source":path,"name":upload.filename,"scan":result})
                 payload={"token":token,**result.to_dict()}
             results.append(payload)
         else:

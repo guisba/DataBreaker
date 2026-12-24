@@ -26,9 +26,11 @@ class SVGHandler(FormatHandler):
         return findings,warnings,hashlib.sha256(ET.tostring(root,encoding="utf-8")).hexdigest()
     def clean(self,source,destination,mode,profile,options=None):
         raw=source.read_bytes(); root=ET.fromstring(raw)
+        # Titles and descriptions are visible to viewers and screen readers, so only the strictest mode drops them.
+        drop={"metadata","title","desc"} if mode==CleanMode.EVERYTHING else {"metadata"}
         for parent in root.iter():
             for child in list(parent):
-                if child.tag.rsplit("}",1)[-1].lower()=="metadata": parent.remove(child)
+                if child.tag.rsplit("}",1)[-1].lower() in drop: parent.remove(child)
         if mode in (CleanMode.DEEP,CleanMode.EVERYTHING):
             for elem in root.iter():
                 for k in list(elem.attrib):

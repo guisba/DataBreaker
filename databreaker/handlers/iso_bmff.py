@@ -6,6 +6,7 @@ from ..models import CleanMode, Confidence, Finding, NormalizationProfile, Priva
 from ..explanations import explain, privacy_for
 
 CONTAINER_TYPES={b"moov",b"trak",b"mdia",b"minf",b"stbl",b"udta",b"meta",b"ilst",b"moof",b"traf",b"meco",b"mere",b"iprp",b"ipco"}
+XMP_UUID=bytes.fromhex("be7acfcb97a942e89c71999491e3afac")
 PRIVACY_KEYS={
     b"com.apple.quicktime.location.ISO6709":"Location ISO6709",
     b"com.apple.quicktime.make":"Device make",
@@ -16,6 +17,14 @@ PRIVACY_KEYS={
     b"com.apple.quicktime.artist":"Artist",
     b"com.apple.quicktime.hostcomputer":"Host computer",
 }
+
+# User-data atoms that hold location, names, dates or free text (3GPP names; Apple ones start with 0xA9).
+USER_DATA={b"loci",b"auth",b"titl",b"dscp",b"perf",b"gnre",b"albm",b"yrrc",b"kywd",b"XMP_",b"name",b"manu",b"modl",b"slno",b"CNTH",b"GPMF"}
+
+def _is_identifying(typ:bytes,path:str,payload:bytes)->bool:
+    if typ==b"XMP_" or (typ==b"uuid" and payload[:16]==XMP_UUID): return True
+    if typ==b"meta": return b"keys" in payload[:4096] and b"mdta" in payload[:64]
+    return path.endswith("/udta/"+typ.decode("latin1","replace")) and (typ[:1]==b"\xa9" or typ in USER_DATA)
 
 class ISOBMFFHandler(FormatHandler):
     formats=("mp4","mov","m4a","heif","avif")
@@ -31,7 +40,8 @@ class ISOBMFFHandler(FormatHandler):
             path=f"{prefix}/{typ.decode('latin1','replace')}"
             yield pos,pos+size,typ,path,depth,data[pos+header:pos+size]
             child_start=pos+header
-            if typ==b"meta": child_start+=4
+            # ISO files give "meta" a 4-byte version field; QuickTime files do not.
+            if typ==b"meta" and data[child_start+4:child_start+8]!=b"hdlr": child_start+=4
             if typ in CONTAINER_TYPES and depth<8:
                 yield from self._boxes(data,child_start,pos+size,depth+1,path)
             pos+=size
@@ -47,11 +57,11 @@ class ISOBMFFHandler(FormatHandler):
                 sample=p[:32768]
                 for key,label in PRIVACY_KEYS.items():
                     if key in sample:
-                        findings.append(Finding(label,key.decode(),"present",pth,"QuickTime metadata",privacy_for(label),Confidence.HIGH,explain(label),False,"container rewrite required",evidence=[key.decode()]))
+                        findings.append(Finding(label,key.decode(),"present",pth,"QuickTime metadata",privacy_for(label),Confidence.HIGH,explain(label),True,"container rewrite required",evidence=[key.decode()]))
             # iTunes/QuickTime atoms, including the binary ©xyz tag.
-            if t in {b"\xa9xyz",b"\xa9too",b"\xa9ART",b"\xa9nam",b"\xa9day",b"\xa9cmt"}:
+            if t in {b"\xa9xyz",b"\xa9too",b"\xa9ART",b"\xa9nam",b"\xa9day",b"\xa9cmt",b"\xa9mak",b"\xa9mod",b"\xa9swr",b"loci",b"auth"}:
                 raw=t.decode("latin1"); val=p[-8192:].decode("utf-8","replace").strip("\x00")[:4096]
-                findings.append(Finding(raw,raw,val,pth,"QuickTime metadata",privacy_for(raw,val),Confidence.HIGH,explain(raw),False,"container rewrite required"))
+                findings.append(Finding(raw,raw,val,pth,"QuickTime metadata",privacy_for(raw,val),Confidence.HIGH,explain(raw),True,"container rewrite required"))
         if not content.digest_size or not any(t in (b"mdat",b"idat") for _,_,t,_,_,_ in boxes): content.update(data)
         if path.suffix.lower() in {".heic",".heif",".avif"}: warnings.append("HEIF/AVIF structural metadata is inspected conservatively; automatic cleaning is disabled unless a safe rewrite is available.")
         return findings,warnings,content.hexdigest()
@@ -65,10 +75,19 @@ class ISOBMFFHandler(FormatHandler):
             media=MP4(destination)
             if media.tags is not None:
                 media.delete(); media.save()
+            self._blank_user_data(destination)
             return ["QuickTime/MP4 tags were rewritten without transcoding media streams. Embedded provenance or uncommon boxes may remain and are rescanned."]
         except Exception as exc:
             destination.unlink(missing_ok=True)
             raise ValueError(f"MP4/MOV metadata rewrite failed: {exc}") from exc
+    def _blank_user_data(self,path):
+        # Turning a box into zero-filled "free" space keeps every offset, so media tables stay valid.
+        data=bytearray(path.read_bytes())
+        for start,end,typ,pth,_,payload in list(self._boxes(bytes(data))):
+            if _is_identifying(typ,pth,payload):
+                body=end-len(payload); size_end=start+4
+                data[size_end:size_end+4]=b"free"; data[body:end]=bytes(len(payload))
+        path.write_bytes(data)
     def validate(self,path):
         try:
             boxes=list(self._boxes(path.read_bytes())); return (bool(boxes) and boxes[0][2]==b"ftyp","ISO-BMFF box structure parsed")
